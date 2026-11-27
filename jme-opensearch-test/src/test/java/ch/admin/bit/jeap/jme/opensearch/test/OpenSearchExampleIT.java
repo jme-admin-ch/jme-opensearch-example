@@ -16,6 +16,7 @@ import java.util.UUID;
 import static io.restassured.RestAssured.given;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
 /**
@@ -235,14 +236,17 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
 
         String explicitId = UUID.randomUUID().toString();
         Map<String, Object> explicit = putYaml(operator, "/api/delete-jobs/" + explicitId, deleteJob("indexMajorVersion: 1"), 200);
-        assertThat(explicit).containsEntry("job-type", "delete");
-        assertThat(target(explicit)).containsEntry("selection", "explicit").containsEntry("index-major-version", 1)
-                .containsEntry("physical-index", "jme_transit_decision_v1-000001");
+        assertThat(explicit).containsEntry("job-type", "delete").containsEntry("target-selection", "explicit");
+        assertThat(jobTargets(explicit)).extracting(t -> t.get("index-major-version"), t -> t.get("physical-index"))
+                .containsExactly(tuple(1, "jme_transit_decision_v1-000001"));
         assertThat(references(explicit)).extracting(r -> r.get("id")).containsExactly("jme-ref-1", "jme-ref-2");
         assertThat(references(explicit)).allSatisfy(r -> assertThat(r).doesNotContainKeys("version", "actual-index-major-version"));
 
+        // JEAP-7797: omitting indexMajorVersion deletes from every major configured for the index type (selection
+        // 'all'), not only the highest
         Map<String, Object> omitted = putYaml(operator, "/api/delete-jobs/" + UUID.randomUUID(), deleteJob(""), 200);
-        assertThat(target(omitted)).containsEntry("selection", "highest").containsEntry("index-major-version", 3);
+        assertThat(omitted).containsEntry("target-selection", "all");
+        assertThat(jobTargets(omitted)).extracting(t -> t.get("index-major-version")).containsExactlyInAnyOrder(1, 2, 3);
 
         assertThat(getYaml(operator, "/api/delete-jobs/" + explicitId, 200)).containsEntry("job-id", explicitId);
 
@@ -264,6 +268,66 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
         assertThat(summary(prepared)).containsEntry("open", 2).containsEntry("succeeded", 0).containsEntry("failed", 0);
         assertThat(references(prepared)).extracting(r -> r.get("state")).containsOnly("open");
         assertThat(references(prepared)).allSatisfy(r -> assertThat(r.get("task-id")).isNotNull());
+    }
+
+    // an accepted upsert job is actually run in the background, fetching the current data from the
+    // SearchItem Provider and writing it to the stored target - here, restoring a document that the normal
+    // event-driven flow never wrote into this schema major in the first place.
+    @Test
+    void runsAnAcceptedUpsertJobAndRestoresAMissingDocumentInTheSelectedSchemaMajor() {
+        String operator = clientCredentialsToken("job-operator-sys");
+        String physicalIndex = "jme_transit_decision_v1-000001";
+
+        Response created = given().baseUri(RESOURCE_BASE_URL).when().post("/api/v3/transitdescisions")
+                .then().statusCode(201).extract().response();
+        String originId = created.path("searchItem.origin.id");
+        String decidedBy = created.path("searchItem.data.decided_by");
+        // The normal event-driven flow only ever indexes a v3 decision into major 3; major 1 starts out empty
+        assertThat(documentExists(physicalIndex, originId)).as("not yet indexed in major 1").isFalse();
+
+        String jobId = UUID.randomUUID().toString();
+        Map<String, Object> submitted = putYaml(operator, "/api/upsert-jobs/" + jobId, singleUpsertJob(1, originId), 200);
+        assertThat(target(submitted)).containsEntry("selection", "explicit").containsEntry("index-major-version", 1)
+                .containsEntry("physical-index", physicalIndex);
+
+        Map<String, Object> report = awaitJobResult(operator, "/api/upsert-jobs/" + jobId, "succeeded");
+        Map<String, Object> reference = references(report).getFirst();
+        assertThat(reference).containsEntry("state", "succeeded").containsEntry("actual-index-major-version", 1);
+
+        assertThat(documentData(physicalIndex, originId)).containsEntry("decided_by", decidedBy);
+    }
+
+    // an accepted delete job without indexMajorVersion deletes the id from every schema major configured
+    // for the index type, not only the highest one.
+    @Test
+    void runsAnAcceptedDeleteJobAcrossEveryConfiguredSchemaMajor() {
+        String operator = clientCredentialsToken("job-operator-sys");
+        List<String> physicalIndices = List.of(
+                "jme_transit_decision_v1-000001", "jme_transit_decision_v2-000001", "jme_transit_decision_v3-000001");
+
+        String originId = given().baseUri(RESOURCE_BASE_URL).when().post("/api/v3/transitdescisions")
+                .then().statusCode(201).extract().path("searchItem.origin.id");
+        // Seed every configured major the same way JEAP-7796 does, through the upsert maintenance job, so the id
+        // deterministically exists in all three before the delete job runs (independent of the normal event flow,
+        // which only ever writes major 3 for a v3 decision)
+        for (int major = 1; major <= 3; major++) {
+            String seedPath = "/api/upsert-jobs/" + UUID.randomUUID();
+            putYaml(operator, seedPath, singleUpsertJob(major, originId), 200);
+            awaitJobResult(operator, seedPath, "succeeded");
+        }
+        physicalIndices.forEach(index -> assertThat(documentExists(index, originId)).as(index).isTrue());
+
+        String deleteJobId = UUID.randomUUID().toString();
+        Map<String, Object> submitted = putYaml(operator, "/api/delete-jobs/" + deleteJobId, singleDeleteJob(null, originId), 200);
+        assertThat(submitted).containsEntry("target-selection", "all");
+
+        Map<String, Object> report = awaitJobResult(operator, "/api/delete-jobs/" + deleteJobId, "succeeded");
+        Map<String, Object> reference = references(report).getFirst();
+        assertThat(reference).containsEntry("state", "succeeded");
+        assertThat(targetOutcomes(reference)).hasSize(3)
+                .allSatisfy(outcome -> assertThat(outcome).containsEntry("deletion-outcome", "deleted"));
+
+        physicalIndices.forEach(index -> assertThat(documentExists(index, originId)).as(index).isFalse());
     }
 
     // The outcomes of the maintenance target policy check itself (rollover/no-rollover/unmanaged/undetermined
@@ -344,8 +408,10 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
         String operator = clientCredentialsToken("job-operator-sys");
         String jobId = UUID.randomUUID().toString();
         Map<String, Object> submitted = putYaml(operator, "/api/upsert-jobs/" + jobId, upsertJob("indexMajorVersion: 1", "17"), 200);
-        // Tasks are created in the background after the PUT has answered; count only once they all exist
-        awaitAllTasksCreated(operator, "/api/upsert-jobs/" + jobId, 2);
+        // The tasks are created in the background and then actually run; 'jme-ref-1'/'jme-ref-2' don't exist at the
+        // provider, so both fail permanently with SOURCE_NOT_FOUND. Await that stable end state before taking the
+        // snapshot below, so it can't race the second instance's read of the same job
+        Map<String, Object> completed = awaitJobResult(operator, "/api/upsert-jobs/" + jobId, "failed");
         int jobsBefore = documentCount(JOB_INDEX);
         int tasksBefore = documentCount(TASK_INDEX);
         assertThat(jobsBefore).isPositive();
@@ -356,8 +422,8 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
             startService("jme-opensearch-index-writer-service", secondInstanceUrl, Map.of("server.port", String.valueOf(ports.get(0))));
             Map<String, Object> fromSecondInstance = getYaml(secondInstanceUrl, operator, "/api/upsert-jobs/" + jobId, 200);
             assertThat(fromSecondInstance).containsEntry("started", submitted.get("started"));
-            assertThat(target(fromSecondInstance)).isEqualTo(target(submitted));
-            assertThat(references(fromSecondInstance)).isEqualTo(references(submitted));
+            assertThat(target(fromSecondInstance)).isEqualTo(target(completed));
+            assertThat(references(fromSecondInstance)).isEqualTo(references(completed));
             assertThat(documentCount(JOB_INDEX)).isEqualTo(jobsBefore);
             assertThat(documentCount(TASK_INDEX)).isEqualTo(tasksBefore);
 
@@ -425,6 +491,29 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
                 """.formatted(majorLine);
     }
 
+    private static String singleUpsertJob(int indexMajorVersion, String id) {
+        return """
+                message:
+                  messageName: JmeTransitDecisionCreatedEvent
+                  topicName: jme-transit-decision-created
+                operation:
+                  indexType: JmeTransitDecision
+                  indexOperation: UPSERT
+                  indexMajorVersion: %d
+                originReferences:
+                - id: '%s'
+                """.formatted(indexMajorVersion, id);
+    }
+
+    private static String singleDeleteJob(Integer indexMajorVersion, String id) {
+        return """
+                indexType: JmeTransitDecision
+                %s
+                originReferences:
+                - id: '%s'
+                """.formatted(indexMajorVersion == null ? "" : "indexMajorVersion: " + indexMajorVersion, id);
+    }
+
     private static Response putRaw(String token, String path, String yaml) {
         return given().baseUri(INDEX_WRITER_BASE_URL).auth().oauth2(token).contentType(YAML).body(yaml.getBytes(UTF_8)).put(path);
     }
@@ -455,6 +544,11 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
                 report -> Integer.valueOf(expectedTasks).equals(summary(report).get("materialized-tasks")));
     }
 
+    private static Map<String, Object> awaitJobResult(String token, String path, String expectedResult) {
+        return await().atMost(TIMEOUT).pollInterval(Duration.ofMillis(500)).until(() -> getYaml(token, path, 200),
+                report -> expectedResult.equals(report.get("job-result")));
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> summary(Map<String, Object> report) {
         return (Map<String, Object>) report.get("summary");
@@ -470,9 +564,35 @@ class OpenSearchExampleIT extends BootServiceSpringIntegrationTestBase {
         return (List<Map<String, Object>>) report.get("originReferences");
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> targetOutcomes(Map<String, Object> reference) {
+        return (List<Map<String, Object>>) reference.get("targets");
+    }
+
+    // Delete jobs only: the selected targets at job level (one entry per selected major), distinct from the
+    // per-reference deletion outcomes returned by targetOutcomes
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> jobTargets(Map<String, Object> report) {
+        return (List<Map<String, Object>>) report.get("targets");
+    }
+
     private int documentCount(String index) {
         given().baseUri(openSearchUrl).post("/" + index + "/_refresh");
         return given().baseUri(openSearchUrl).get("/" + index + "/_count").then().statusCode(200).extract().path("count");
+    }
+
+    private boolean documentExists(String physicalIndex, String documentId) {
+        given().baseUri(openSearchUrl).post("/" + physicalIndex + "/_refresh");
+        return given().baseUri(openSearchUrl).get("/" + physicalIndex + "/_doc/" + documentId)
+                .then().extract().path("found");
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> documentData(String physicalIndex, String documentId) {
+        Response document = given().baseUri(openSearchUrl).get("/" + physicalIndex + "/_doc/" + documentId);
+        boolean found = document.path("found");
+        assertThat(found).as(document.asString()).isTrue();
+        return (Map<String, Object>) document.jsonPath().getMap("_source").get("data");
     }
 
     private static Response currentSearchItem(String token, String originId, int indexMajorVersion) {

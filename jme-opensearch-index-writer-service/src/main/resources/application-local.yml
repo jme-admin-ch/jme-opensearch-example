@@ -29,6 +29,11 @@ jeap:
     indexwriter:
       maintenance:
         enabled: true
+        # Specific to this service instance; must match the contracts declared in JmeOpenSearchIndexWriterConfiguration
+        upsert-command-topic: "jme-upsert-search-item-command"
+        delete-command-topic: "jme-delete-search-item-command"
+        # Fast housekeeping so the maintenance job example and integration tests don't wait on the 1 minute default
+        housekeeping-interval: PT2S
       connection:
         url: "http://localhost:9200"
       # 0 replicas: single-node local cluster stays GREEN with no replicas

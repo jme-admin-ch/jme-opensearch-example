@@ -299,11 +299,22 @@ index.
 
 ### Maintenance Jobs
 
-An operator submits an upsert or delete job as YAML and reads the YAML report. This version only **stores** jobs: the
-tasks stay open because execution is added in later stories. The local profile enables the feature with
-`jeap.opensearch.indexwriter.maintenance.enabled=true`; the default is `false`, and then the service has no job
-endpoints, no OpenAPI entries, no job indices and no housekeeping, while normal indexing works as before. See the
+An operator submits an upsert or delete job as YAML and reads the YAML report. Accepted jobs are **run** in the
+background: an upsert task fetches the current data from the SearchItem Provider in the job's schema major and
+replaces or creates the document in the stored target; a delete task removes the id from every target selected when
+the job was accepted (one explicit major, or every major configured for the index type when `indexMajorVersion` is
+omitted). The local profile enables the feature with `jeap.opensearch.indexwriter.maintenance.enabled=true`; the
+default is `false`, and then the service has no job endpoints, no OpenAPI entries, no job indices and no
+housekeeping, while normal indexing works as before. See the
 [library documentation](https://github.com/jeap-admin-ch/jeap-opensearch-index-writer-service/blob/main/docs/maintenance-jobs.md).
+
+Running jobs needs two Kafka topics specific to this service instance, one command per task: the service produces
+to and consumes from both itself, so the topics must differ and the service principal needs ACLs for both (see
+`upsert-command-topic` / `delete-command-topic` in
+`jme-opensearch-index-writer-service/src/main/resources/application-local.yml`, and the matching
+`@JeapMessageProducerContract` / `@JeapMessageConsumerContract` declarations in
+`JmeOpenSearchIndexWriterConfiguration`). Startup fails if either topic is unset, if they are equal, or if a
+contract for `UpsertSearchItemCommand` / `DeleteSearchItemCommand` on its topic is missing.
 
 The OAuth mock provides two clients for the job API:
 

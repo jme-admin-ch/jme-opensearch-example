@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-11-27
+
+### Added
+- `upsert-command-topic` and `delete-command-topic` configured for the index writer's maintenance job commands, with the matching producer/consumer contracts for `UpsertSearchItemCommand` and `DeleteSearchItemCommand`; accepted upsert and delete jobs now actually run (JEAP-7796/JEAP-7797), not just stored
+- End-to-end tests and README walkthrough for a running upsert job restoring a document missing in its schema major, and a running delete job removing a document from every configured schema major
+
 ## [3.0.0] - 2026-11-27
 
 ### Dependencies
