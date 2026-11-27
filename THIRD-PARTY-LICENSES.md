@@ -61,6 +61,8 @@ Apache License Version 2.0
  * ch.admin.bit.jeap.jme.messagetype.jme:jme-transit-decision-created-event - [ch.admin.bit.jeap.jme.messagetype.jme:jme-transit-decision-created-event](https://github.com/jme-admin-ch/jme-message-type-registry/tree/main)
  * ch.admin.bit.jeap.messagetype._shared:_shared-messaging-common - [ch.admin.bit.jeap.messagetype._shared:_shared-messaging-common](https://github.com/jeap-admin-ch/jeap-message-type-registry/tree/main)
  * ch.admin.bit.jeap.messagetype._shared:shared-archived-artifact-version-created-event - [ch.admin.bit.jeap.messagetype._shared:shared-archived-artifact-version-created-event](https://github.com/jeap-admin-ch/jeap-message-type-registry/tree/main)
+ * ch.admin.bit.jeap.messagetype.jeap:delete-search-item-command - [ch.admin.bit.jeap.messagetype.jeap:delete-search-item-command](https://github.com/jeap-admin-ch/jeap-message-type-registry/tree/main)
+ * ch.admin.bit.jeap.messagetype.jeap:upsert-search-item-command - [ch.admin.bit.jeap.messagetype.jeap:upsert-search-item-command](https://github.com/jeap-admin-ch/jeap-message-type-registry/tree/main)
  * ClassMate - [com.fasterxml:classmate](https://github.com/FasterXML/java-classmate)
  * Jackson-annotations - [com.fasterxml.jackson.core:jackson-annotations](https://github.com/FasterXML/jackson)
  * Jackson-core - [com.fasterxml.jackson.core:jackson-core](https://github.com/FasterXML/jackson-core)
