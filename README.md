@@ -92,6 +92,8 @@ analysis chain.
 - Java Development Kit 25
 - Docker with Docker Compose
 - `curl` and `jq` for the command-line walkthrough
+- [jEAP CLI](https://github.com/jeap-admin-ch/jeap-cli) 2.2.0 or later for the
+  [maintenance job walkthrough](#run-maintenance-jobs-with-the-jeap-cli)
 
 Use the included Maven wrapper for all Maven commands.
 
@@ -363,7 +365,10 @@ curl --fail --silent "$WRITER/api/upsert-jobs/$JOB_ID" \
 ```
 
 Omit `indexMajorVersion` to select the highest configured major (3 for `JmeTransitDecision`; `selection: highest`).
-Delete jobs select a major the same way and have IDs only:
+The references `ref-1` and `ref-2` do not exist at the resource service, so both tasks end as `failed` with
+`SOURCE_NOT_FOUND`; [Run Maintenance Jobs With The jEAP CLI](#run-maintenance-jobs-with-the-jeap-cli) repairs a real
+document. Delete jobs have IDs only. With `indexMajorVersion` they delete from that major only; without it, from every
+major configured for the index type (`target-selection: all`):
 
 ```bash
 curl --fail --silent --request PUT "$WRITER/api/delete-jobs/$(uuidgen)" \
@@ -392,6 +397,91 @@ With maintenance enabled the service creates the missing job and task indices (`
 `jeap_indexwriter_tasks`) on startup and reuses compatible existing ones, so jobs survive a restart. Open the
 Swagger UI of the index writer (see the endpoint table) to see both operations with their YAML examples, all
 responses and the required role.
+
+#### Run Maintenance Jobs With The jEAP CLI
+
+Operators do not build these requests by hand: the `jeap osiws` commands of the
+[jEAP CLI](https://github.com/jeap-admin-ch/jeap-cli/blob/main/docs/osiws-maintenance.md) submit a job from a YAML file
+and a CSV list of IDs, print its UUID and export the complete report. The CLI reads the access token from stdin and
+only accepts HTTPS URLs; the local index writer runs on plain HTTP on a loopback address, which needs the explicit
+opt-in `--allow-insecure-http=true`.
+
+This walkthrough repairs a document that is missing in a schema major, then removes it from every major. Create a V3
+transit decision. The normal event flow indexes it into major 3 only:
+
+```bash
+DECISION_ID=$(curl --fail --silent --request POST \
+  http://localhost:8581/jme-opensearch-resource-service/api/v3/transitdescisions | jq --raw-output '.searchItem.origin.id')
+printf 'id\n%s\n' "$DECISION_ID" > ids.csv
+found() { curl --silent "http://localhost:9200/jme_transit_decision_v$1-000001/_doc/$DECISION_ID" | jq '.found'; }
+echo "v1=$(found 1) v2=$(found 2) v3=$(found 3)"   # v1=false v2=false v3=true
+```
+
+An accepted job runs in the background, and its report says `job-state: open` until the next housekeeping run after
+its last task (every two seconds locally, every minute by default) completes it. `await_job` exports the report to
+`<job-type>-report.yaml` until the job is completed, then prints it:
+
+```bash
+await_job() {
+  until jeap osiws report --job-type="$1" --job-id="$2" --url="$WRITER" --allow-insecure-http=true \
+      --output="$1-report.yaml" <<< "$JOB_TOKEN" && grep --quiet '^job-state: completed' "$1-report.yaml"; do
+    sleep 2
+  done
+  cat "$1-report.yaml"
+}
+```
+
+Wait for a job to complete before you check the index or submit the next job for the same IDs: jobs run
+independently, so a delete job submitted right away can run before the upsert job has written the document.
+
+Submit an upsert job for major 1. The job fetches the decision's current major-1 data from the resource service and
+creates the missing document:
+
+```bash
+cat > upsert-job.yaml <<'YAML'
+message:
+  messageName: JmeTransitDecisionCreatedEvent
+  topicName: jme-transit-decision-created
+operation:
+  indexType: JmeTransitDecision
+  indexMajorVersion: 1
+YAML
+UPSERT_JOB_ID=$(jeap osiws upsert --file=upsert-job.yaml --csv=ids.csv --url="$WRITER" \
+  --allow-insecure-http=true <<< "$JOB_TOKEN")
+await_job upsert "$UPSERT_JOB_ID"
+echo "v1=$(found 1) v2=$(found 2) v3=$(found 3)"   # v1=true v2=false v3=true
+```
+
+The CLI writes the job UUID to stderr before sending the request, and to stdout once the job is accepted. The
+completed report has `job-result: succeeded`, `target` with `selection: explicit` and
+`physical-index: jme_transit_decision_v1-000001`, and the reference with `state: succeeded` and
+`actual-index-major-version: 1`.
+
+Delete the decision from every configured major. The delete CSV has the `id` column only, so `ids.csv` is reused:
+
+```bash
+printf 'indexType: JmeTransitDecision\n' > delete-job.yaml
+DELETE_JOB_ID=$(jeap osiws delete --file=delete-job.yaml --csv=ids.csv --url="$WRITER" \
+  --allow-insecure-http=true <<< "$JOB_TOKEN")
+await_job delete "$DELETE_JOB_ID"
+echo "v1=$(found 1) v2=$(found 2) v3=$(found 3)"   # v1=false v2=false v3=false
+```
+
+The completed report has `job-result: succeeded` and `target-selection: all` with the targets of majors 1, 2 and 3.
+Per target, the reference shows the `deletion-outcome`: `deleted` for majors 1 and 3, `already-absent` (a success) for
+major 2.
+
+The CLI validates the input before contacting the index writer, and shows the index writer's error otherwise:
+
+| Input | CLI answer |
+| --- | --- |
+| `version` column in a delete CSV | Rejected: delete jobs have IDs only |
+| Same ID twice, also with different versions | Rejected |
+| Token of `job-reader-sys` for `upsert` or `delete` | `The index writer denied the request. The access token needs role upsertjob#create.` (or `deletejob#create`) |
+| `http://` URL without `--allow-insecure-http=true` | Rejected: HTTPS is required except for an explicit loopback opt-in |
+
+The resource service keeps its data in memory only. After it restarts, upsert jobs for IDs created before fail with
+`SOURCE_NOT_FOUND`; create a new decision to repeat the walkthrough.
 
 Stop the running index writer, then start it with maintenance disabled to see the default behaviour. The job endpoints
 answer `404`, the OpenAPI document lists no job paths, and the stored jobs stay untouched in OpenSearch:

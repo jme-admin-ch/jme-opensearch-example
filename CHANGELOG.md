@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-11-30
+
+### Added
+- README walkthrough for running upsert and delete maintenance jobs with the jEAP CLI (`jeap osiws`, 2.2.0 or later) against the local example, waiting for each job to complete (JEAP-7799)
+
+### Changed
+- README: a delete job without `indexMajorVersion` deletes from every configured schema major, not only the highest; the example upsert job with unknown references ends with `SOURCE_NOT_FOUND`
+
 ## [3.1.0] - 2026-11-27
 
 ### Added
