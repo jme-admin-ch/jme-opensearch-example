@@ -14,9 +14,9 @@ import org.springframework.context.annotation.ComponentScan;
 @AutoConfiguration
 @ComponentScan
 @JeapMessageConsumerContractsByTemplates
-@JeapMessageProducerContract(value = UpsertSearchItemCommand.TypeRef.class, topic = "jme-upsert-search-item-command")
-@JeapMessageConsumerContract(value = UpsertSearchItemCommand.TypeRef.class, topic = "jme-upsert-search-item-command")
-@JeapMessageProducerContract(value = DeleteSearchItemCommand.TypeRef.class, topic = "jme-delete-search-item-command")
-@JeapMessageConsumerContract(value = DeleteSearchItemCommand.TypeRef.class, topic = "jme-delete-search-item-command")
+@JeapMessageProducerContract(value = UpsertSearchItemCommand.TypeRef.class, topic = "jme-upsert-search-item")
+@JeapMessageConsumerContract(value = UpsertSearchItemCommand.TypeRef.class, topic = "jme-upsert-search-item")
+@JeapMessageProducerContract(value = DeleteSearchItemCommand.TypeRef.class, topic = "jme-delete-search-item")
+@JeapMessageConsumerContract(value = DeleteSearchItemCommand.TypeRef.class, topic = "jme-delete-search-item")
 public class JmeOpenSearchIndexWriterConfiguration {
 }
