@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - **ch.admin.bit.jeap:jeap-oauth-mock-server**: 11.24.0 → 12.0.0 (major)
 - **ch.admin.bit.jeap:jeap-opensearch-index-writer-adapter-opensearch**: 8.2.0 → 9.0.0 (major)
 - **ch.admin.bit.jeap:jeap-opensearch-index-writer-service-instance**: 8.2.0 → 9.0.0 (major)
+- **io.rest-assured:json-path-gpath**: added as test dependency, REST Assured 7 no longer brings a JSON path engine with `rest-assured`
 
 ## [3.4.0] - 2026-12-03
 
