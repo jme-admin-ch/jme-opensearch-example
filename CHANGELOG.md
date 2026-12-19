@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [9.0.0] - 2026-12-19
+
+### Dependencies
+- **ch.admin.bit.jeap:jeap-spring-boot-parent**: 43.3.0 → 43.4.0 (minor)
+- **ch.admin.bit.jeap:jeap-oauth-mock-server**: 13.1.0 → 13.3.0 (minor)
+- **ch.admin.bit.jeap:jeap-opensearch-index-writer-adapter-opensearch**: 9.4.0 → 10.1.0 (major)
+- **ch.admin.bit.jeap:jeap-opensearch-index-writer-service-instance**: 9.4.0 → 10.1.0 (major)
+
 ## [8.1.0] - 2026-12-18
 
 ### Dependencies
